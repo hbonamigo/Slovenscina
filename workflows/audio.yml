@@ -1,0 +1,58 @@
+# Crea gli audio delle parole e delle frasi con una voce neurale slovena.
+# Si avvia da solo quando cambiano i contenuti, oppure a mano da: Actions → Genera audio → Run workflow.
+name: Genera audio
+on:
+  workflow_dispatch:
+    inputs:
+      voice:
+        description: 'Voce: sl-SI-RokNeural (uomo) o sl-SI-PetraNeural (donna)'
+        default: 'sl-SI-RokNeural'
+      rate:
+        description: 'Velocità (es. -10% più lenta, +0% normale)'
+        default: '-10%'
+      force:
+        description: 'Rigenera tutti gli audio (serve se cambi voce o velocità): scrivi 1'
+        default: '0'
+  push:
+    branches: [main]
+    paths: ['vocab.js', 'vocab2.js', 'examples.js', 'data.js', 'extra.js']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: audio
+  cancel-in-progress: false
+
+jobs:
+  audio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install edge-tts
+      - name: Elenca i testi
+        run: node scripts/list_texts.js > texts.json
+      - name: Genera gli audio
+        env:
+          VOICE: ${{ github.event.inputs.voice || 'sl-SI-RokNeural' }}
+          RATE: ${{ github.event.inputs.rate || '-10%' }}
+          FORCE: ${{ github.event.inputs.force || '0' }}
+          ENGINE: ${{ secrets.AZURE_KEY != '' && 'azure' || 'edge' }}
+          AZURE_KEY: ${{ secrets.AZURE_KEY }}
+          AZURE_REGION: ${{ secrets.AZURE_REGION }}
+        run: python scripts/build_audio.py texts.json
+      - name: Salva gli audio nel repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add audio
+          git diff --cached --quiet && echo "Nessun audio nuovo" && exit 0
+          git commit -m "Audio aggiornati"
+          git push
