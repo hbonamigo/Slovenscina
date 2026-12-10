@@ -264,8 +264,17 @@ function toast(m){const t=document.createElement('div');t.className='toast';t.te
 let voice=null;
 function pickVoice(){try{const v=speechSynthesis.getVoices();voice=v.find(x=>/^sl/i.test(x.lang))||null}catch(e){}}
 try{pickVoice();speechSynthesis.onvoiceschanged=pickVoice}catch(e){}
-const hasTTS=()=>'speechSynthesis' in window;
-function say(t){if(!hasTTS())return;try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='sl-SI';if(voice)u.voice=voice;u.rate=st.set.rate;speechSynthesis.speak(u)}catch(e){}}
+/* audio registrati (cartella audio/, creati dall'automazione su GitHub) con ripiego sulla voce del telefono */
+let AUD=new Set(),curA=null,qid=0;
+const fnv=s=>{const b=new TextEncoder().encode(s.normalize('NFC').trim());let h=0x811c9dc5;for(const x of b){h^=x;h=Math.imul(h,0x01000193)>>>0}return h.toString(16).padStart(8,'0')};
+try{fetch('audio/index.json').then(r=>r.ok?r.json():[]).then(a=>{if(Array.isArray(a))AUD=new Set(a)}).catch(()=>{})}catch(e){}
+const hasTTS=()=>AUD.size>0||'speechSynthesis' in window;
+const hasRec=t=>AUD.has(fnv(t));
+function stopSay(){qid++;try{if(curA){curA.pause();curA=null}}catch(e){}try{speechSynthesis.cancel()}catch(e){}}
+function speakOne(t,done){const h=fnv(t);if(AUD.has(h)){try{const a=new Audio('audio/'+h+'.mp3');curA=a;a.playbackRate=Math.min(1.3,Math.max(.6,st.set.rate/.85));a.onended=()=>done&&done();a.onerror=()=>tts(t,done);a.play().catch(()=>tts(t,done));return}catch(e){}}tts(t,done)}
+function tts(t,done){if(!('speechSynthesis' in window))return done&&done();try{const u=new SpeechSynthesisUtterance(t);u.lang='sl-SI';if(voice)u.voice=voice;u.rate=st.set.rate;u.onend=()=>done&&done();speechSynthesis.speak(u)}catch(e){done&&done()}}
+function say(t){if(!t)return;stopSay();speakOne(t)}
+function sayList(list){stopSay();const my=qid;let i=0;const next=()=>{if(my!==qid||i>=list.length)return;speakOne(list[i++],()=>setTimeout(next,350))};next()}
 window.__say=say;
 const spk=(t,cls='say')=>`<button class="${cls}" aria-label="Ascolta" data-say="${esc(t)}">${I.spk}</button>`;
 document.addEventListener('click',e=>{const b=e.target.closest('[data-say]');if(b){e.stopPropagation();say(b.dataset.say)}},true);
@@ -476,7 +485,7 @@ V.lettura=id=>{const r=EX.readings.find(x=>x.id===id);if(!r)return go('letture')
 app(`<div class="card read"><span class="lv">${r.level}</span><h2 style="margin:6px 0 4px">${esc(r.title)}</h2><p class="mut small" style="margin:0 0 6px">Tocca una parola per tradurla, l'altoparlante per ascoltare la frase.</p>${r.s.map(([sl,it])=>`<div class="rs"><div class="row" style="align-items:flex-start">${spk(sl)}<p class="rt">${tokens(sl)}</p></div><div class="rtr">${esc(it)}</div></div>`).join('')}
 <div class="grid2" style="margin-top:12px"><button class="btn ghost" id="trs">Mostra traduzioni</button><button class="btn ghost" id="all">Ascolta tutto</button></div></div><div class="card" id="gq"></div><div class="wpop" id="wp"></div>`);
 $('#trs').onclick=e=>{const on=$('.read').classList.toggle('showtr');e.target.textContent=on?'Nascondi traduzioni':'Mostra traduzioni'};
-$('#all').onclick=()=>say(r.s.map(x=>x[0]).join(' '));
+$('#all').onclick=()=>sayList(r.s.map(x=>x[0]));
 const wp=$('#wp');document.querySelectorAll('.read .w').forEach(sp=>sp.onclick=e=>{e.stopPropagation();document.querySelectorAll('.read .w.on').forEach(x=>x.classList.remove('on'));sp.classList.add('on');const w=sp.dataset.w,tr=lookup(w,r);
 wp.innerHTML=`${spk(w)}<div><b>${esc(w)}</b><div>${tr?esc(tr):'Non è nel glossario: mostra le traduzioni delle frasi'}</div></div>`;wp.classList.add('on');say(w)});
 document.querySelector('#app').addEventListener('click',()=>{wp.classList.remove('on');document.querySelectorAll('.read .w.on').forEach(x=>x.classList.remove('on'))});
@@ -504,7 +513,7 @@ app(`<div class="qhead"><button class="x" aria-label="Esci" onclick="history.bac
 if(st.set.auto)setTimeout(()=>say(it.sl),250);
 $('#nx').onclick=()=>{sum+=best;if(best>=80){grade(it,true);st.sp=(st.sp||0)+1;save()}i++;show()};
 $('#mic').onclick=()=>{const mic=$('#mic');if(!SR){toast('Riconoscimento vocale non disponibile qui');return}
-try{speechSynthesis.cancel()}catch(e){}
+stopSay();
 try{const rc=new SR();rc.lang='sl-SI';rc.maxAlternatives=5;rc.interimResults=false;mic.classList.add('live');$('#stt').textContent='Ti ascolto…';
 rc.onresult=e=>{const alts=[...e.results[0]].map(a=>a.transcript);const r=alts.map(a=>spScore(it.sl,a)).reduce((b,x)=>x.p>b.p?x:b);best=Math.max(best,r.p);
 $('#res').innerHTML=`<div style="font-size:40px;font-weight:800;color:${r.p>=80?'var(--ok)':r.p>=50?'#d9822b':'var(--bad)'}">${r.p}%</div><div>${r.T.map((w,k)=>`<span class="spw ${r.marks[k]?'y':'n'}">${esc(w)}</span>`).join(' ')}</div><p class="small mut">Ho capito: “${esc(r.heard)}”</p>`;
@@ -601,7 +610,7 @@ app(`<div class="card"><h3 style="margin-bottom:6px">Obiettivo giornaliero</h3><
 <div class="toggle"><span>Leggi ad alta voce in automatico</span><button class="sw ${st.set.auto?'on':''}" id="auto" aria-label="Audio automatico"></button></div>
 <div class="toggle"><span>Tutte le unità sbloccate</span><button class="sw ${st.set.free?'on':''}" id="free" aria-label="Sblocca tutto"></button></div><div class="toggle"><span>Scrittura severa (č, š, ž obbligatori)</span><button class="sw ${st.set.strict?'on':''}" id="strict" aria-label="Scrittura severa"></button></div>
 <div class="toggle"><span>Velocità della voce</span><input type="range" id="rate" min="0.5" max="1.2" step="0.05" value="${st.set.rate}" style="width:140px"></div>
-<p class="small mut" style="margin:10px 0 0">${!tts?'Questo browser non ha la sintesi vocale.':voice?'Voce slovena trovata: '+esc(voice.name):'Sul telefono non c’è una voce slovena installata, quindi la pronuncia può essere imprecisa. Su Android: Impostazioni › Sintesi vocale › Google › Installa dati vocali › Sloveno.'}</p>
+<p class="small mut" style="margin:10px 0 0">${AUD.size?`Audio registrati con voce neurale slovena: ${AUD.size} frasi e parole. Dove manca un audio si usa la voce del telefono.`:!tts?'Questo browser non ha la sintesi vocale.':voice?'Voce slovena trovata: '+esc(voice.name):'Sul telefono non c’è una voce slovena installata, quindi la pronuncia può essere imprecisa. Per una pronuncia naturale, genera gli audio su GitHub (istruzioni nel README).'}</p>
 <button class="btn ghost" style="margin-top:10px" onclick="__say('Dober dan, kako ste?')">Prova la voce</button></div>
 <div class="card"><h3 style="margin-bottom:6px">Sincronizza tra dispositivi</h3><p class="mut small" style="margin-top:0">I progressi vengono salvati in un Gist privato del tuo account GitHub, così ritrovi tutto su telefono, tablet e computer. Serve un token con il solo permesso “gist”: crealo una volta <a href="https://github.com/settings/tokens/new?scopes=gist&description=Slovenscina" target="_blank" rel="noopener">da questo link</a> (github.com/settings/tokens) e incollalo qui su ogni dispositivo.</p>
 ${SY.token?`<p class="small" style="margin:0 0 10px">Collegato · ${SY.at?'ultima sincronizzazione '+esc(new Date(SY.at).toLocaleString('it')):'non ancora sincronizzato'}${SY.err?` · <b style="color:var(--bad)">${esc(SY.err)}</b>`:''}</p><div class="grid2"><button class="btn" id="synow">Sincronizza ora</button><button class="btn ghost" id="syoff">Scollega</button></div>`:`<input class="txt" id="tok" placeholder="Incolla il token GitHub" autocomplete="off" autocapitalize="off" spellcheck="false"><div style="height:8px"></div><button class="btn" id="syon">Collega e sincronizza</button>`}
